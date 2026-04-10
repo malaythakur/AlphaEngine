@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Trading Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --text: #e7ecf3;
+      --muted: #8b9cb3;
+      --long-bg: rgba(46, 160, 67, 0.12);
+      --short-bg: rgba(248, 81, 73, 0.12);
+      --profit: #3fb950;
+      --loss: #f85149;
+      --blocked: #6e7681;
+      --mock: #58a6ff;
+      --live: #f85149;
+      --warn: #e3b341;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 1.25rem; background: var(--panel); border-bottom: 1px solid #30363d; }
+    h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+    .badge { padding: 0.35rem 0.75rem; border-radius: 6px; font-weight: 700; font-size: 0.85rem; letter-spacing: 0.04em; }
+    .badge-mock { background: rgba(88,166,255,0.2); color: var(--mock); border: 1px solid var(--mock); }
+    .badge-live { background: rgba(248,81,73,0.2); color: var(--live); border: 1px solid var(--live); }
+    .btn-clean { padding: 0.35rem 0.75rem; border-radius: 6px; border: 1px solid var(--warn); background: rgba(227,179,65,0.15); color: var(--warn); font-weight: 700; font-size: 0.85rem; cursor: pointer; transition: all 0.2s; }
+    .btn-clean:hover { background: rgba(227,179,65,0.25); }
+    .wrap { padding: 1rem 1.25rem 2rem; max-width: 1400px; margin: 0 auto; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4,1fr); gap: 0.75rem; margin-bottom: 0.75rem; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 0.75rem; margin-bottom: 0.75rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2,1fr); gap: 0.75rem; margin-bottom: 0.75rem; }
+    @media (max-width: 900px) { .grid-4,.grid-3 { grid-template-columns: repeat(2,1fr); } }
+    @media (max-width: 600px) { .grid-4,.grid-3,.grid-2 { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border-radius: 8px; padding: 1rem; border: 1px solid #30363d; }
+    .card h3 { margin: 0 0 0.5rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+    .card .val { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .card .sub { font-size: 0.75rem; color: var(--muted); margin-top: 0.25rem; }
+    .mono { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .profit { color: var(--profit); }
+    .loss   { color: var(--loss); }
+    .warn   { color: var(--warn); }
+    .section-title { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 1.25rem 0 0.5rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+    th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid #30363d; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
+    tr.row-long td  { background: var(--long-bg); }
+    tr.row-short td { background: var(--short-bg); }
+    tr.signal-blocked td { color: var(--blocked); font-style: italic; }
+    .chart-wrap { position: relative; height: 260px; margin-top: 0.5rem; }
+    .progress-bar-bg { background: #30363d; border-radius: 4px; height: 8px; margin-top: 0.5rem; overflow: hidden; }
+    .progress-bar-fill { height: 100%; border-radius: 4px; background: var(--mock); transition: width 0.4s; }
+    .progress-bar-fill.warn { background: var(--warn); }
+    .progress-bar-fill.full { background: var(--loss); }
+    .reason-pills { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+    .pill { padding: 0.2rem 0.55rem; border-radius: 12px; font-size: 0.75rem; font-weight: 600; background: #30363d; color: var(--text); }
+    .pill.entry { background: rgba(88,166,255,0.15); color: var(--mock); }
+    .pill.exit-sl    { background: rgba(248,81,73,0.15); color: var(--loss); }
+    .pill.exit-trail { background: rgba(63,185,80,0.15); color: var(--profit); }
+    .pill.exit-other { background: rgba(227,179,65,0.15); color: var(--warn); }
+    .health { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.75rem; }
+    .health.ok  { color: var(--profit); }
+    .health.bad { color: var(--loss); }
+    footer.note { margin-top: 1.5rem; font-size: 0.75rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Crypto system — <span id="hdrSymbol" class="mono">—</span></h1>
+    <div style="display: flex; gap: 1rem; align-items: center;">
+      <span id="modeBadge" class="badge badge-mock">MOCK</span>
+      <button id="cleanBtn" class="btn-clean">Clean State</button>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <p class="health" id="healthLine">Connecting…</p>
+
+    <!-- Row 1: core P&L metrics -->
+    <div class="grid-4">
+      <div class="card">
+        <h3>Total P&amp;L today</h3>
+        <div class="val mono" id="mPnl">—</div>
+      </div>
+      <div class="card">
+        <h3>Win rate</h3>
+        <div class="val mono" id="mWin">—</div>
+        <div class="sub" id="mWinSub">— / — trades</div>
+      </div>
+      <div class="card">
+        <h3>Profit factor</h3>
+        <div class="val mono" id="mPF">—</div>
+        <div class="sub">≥ 1.5 is healthy</div>
+      </div>
+      <div class="card">
+        <h3>Max drawdown today</h3>
+        <div class="val mono loss" id="mDD">—</div>
+      </div>
+    </div>
+
+    <!-- Row 2: avg win/loss + largest -->
+    <div class="grid-4">
+      <div class="card">
+        <h3>Avg win</h3>
+        <div class="val mono profit" id="mAvgWin">—</div>
+      </div>
+      <div class="card">
+        <h3>Avg loss</h3>
+        <div class="val mono loss" id="mAvgLoss">—</div>
+      </div>
+      <div class="card">
+        <h3>Largest win</h3>
+        <div class="val mono profit" id="mBestTrade">—</div>
+      </div>
+      <div class="card">
+        <h3>Largest loss</h3>
+        <div class="val mono loss" id="mWorstTrade">—</div>
+      </div>
+    </div>
+
+    <!-- Row 3: live feed + daily trade limit progress -->
+    <div class="grid-3">
+      <div class="card">
+        <h3>Live price</h3>
+        <div class="val mono" id="livePrice">—</div>
+      </div>
+      <div class="card">
+        <h3>RSI</h3>
+        <div class="val mono" id="liveRsi">—</div>
+      </div>
+      <div class="card">
+        <h3>TRIX</h3>
+        <div class="val mono" id="liveTrix">—</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Unrealized P&amp;L (open)</h3>
+        <div class="val mono" id="liveUnreal">—</div>
+      </div>
+      <div class="card">
+        <h3>Daily trades used</h3>
+        <div class="val mono" id="mTradeUsed">—</div>
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill" id="tradeProgressBar" style="width:0%"></div>
+        </div>
+        <div class="sub" id="mTradeRemSub">— remaining</div>
+      </div>
+    </div>
+
+    <!-- Open positions -->
+    <p class="section-title">Open positions</p>
+    <div class="card" style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Dir</th>
+            <th>Entry reason</th>
+            <th>Entry price</th>
+            <th>Current</th>
+            <th>uPnL USDT</th>
+            <th>uPnL %</th>
+            <th>SL</th>
+          </tr>
+        </thead>
+        <tbody id="posBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Charts side by side -->
+    <p class="section-title">Equity (7d cumulative P&amp;L)</p>
+    <div class="card">
+      <div class="chart-wrap"><canvas id="eqChart"></canvas></div>
+    </div>
+
+    <p class="section-title">Per-trade P&amp;L today</p>
+    <div class="card">
+      <div class="chart-wrap"><canvas id="pnlBarChart"></canvas></div>
+    </div>
+
+    <!-- Reason breakdown -->
+    <p class="section-title">Entry / exit reason breakdown (today)</p>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Entry reasons</h3>
+        <div class="reason-pills" id="entryPills">—</div>
+      </div>
+      <div class="card">
+        <h3>Exit reasons</h3>
+        <div class="reason-pills" id="exitPills">—</div>
+      </div>
+    </div>
+
+    <!-- Recent signals -->
+    <p class="section-title">Recent signals</p>
+    <div class="card" style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Time (UTC)</th>
+            <th>Dir</th>
+            <th>Reason</th>
+            <th>Price</th>
+            <th>RSI</th>
+            <th>TRIX</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="sigBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Closed trades -->
+    <p class="section-title">Closed trades today</p>
+    <div class="card" style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Entry → Exit</th>
+            <th>Dir</th>
+            <th>Qty</th>
+            <th>P&amp;L USDT</th>
+            <th>P&amp;L %</th>
+            <th>Duration</th>
+            <th>Entry reason</th>
+            <th>Exit reason</th>
+          </tr>
+        </thead>
+        <tbody id="tradesBody"></tbody>
+      </table>
+    </div>
+
+    <footer class="note" id="wsNote">WebSocket: —</footer>
+  </div>
+
+  <script>
+(function () {
+  const $ = id => document.getElementById(id);
+  let eqChart = null, barChart = null, pollTimer = null, ws = null;
+
+  // Debug logging utility
+  const DEBUG = {
+    log: (msg, data) => {
+      const ts = new Date().toISOString().slice(11, 23);
+      console.log(`[${ts}] ${msg}`, data || "");
+    },
+    error: (msg, err) => {
+      const ts = new Date().toISOString().slice(11, 23);
+      console.error(`[${ts}] ERROR: ${msg}`, err || "");
+    },
+    warn: (msg, data) => {
+      const ts = new Date().toISOString().slice(11, 23);
+      console.warn(`[${ts}] WARN: ${msg}`, data || "");
+    },
+  };
+
+  // Clean State button handler
+  document.getElementById('cleanBtn').addEventListener('click', async () => {
+    if (confirm('Reset all positions and data?')) {
+      try {
+        DEBUG.log("[UI] Clean State button clicked");
+        const resp = await fetch('/api/system/clean', {method: 'POST'});
+        DEBUG.log("[API] /api/system/clean response", {status: resp.status});
+        const data = await resp.json();
+        DEBUG.log("[API] Clean response data", data);
+        alert(data.message);
+        location.reload();
+      } catch (err) {
+        DEBUG.error("[UI] Clean State error", err);
+        alert('Error: ' + err.message);
+      }
+    }
+  });
+
+  function fmtNum(x, d) {
+    if (x === null || x === undefined || Number.isNaN(+x)) return "—";
+    return Number(x).toFixed(d);
+  }
+  function fmtDur(sec) {
+    if (sec == null) return "—";
+    const s = Math.floor(sec), m = Math.floor(s / 60), h = Math.floor(m / 60);
+    if (h > 0) return h + "h " + (m % 60) + "m";
+    if (m > 0) return m + "m " + (s % 60) + "s";
+    return s + "s";
+  }
+  function pnlClass(v) { return v > 0 ? "profit" : v < 0 ? "loss" : ""; }
+
+  function setModeBadge(mode) {
+    const el = $("modeBadge");
+    el.textContent = mode;
+    el.className = "badge " + (mode === "LIVE" ? "badge-live" : "badge-mock");
+  }
+
+  function applyMetrics(m) {
+    const tp = m.total_pnl_today;
+    const elP = $("mPnl");
+    elP.textContent = fmtNum(tp, 4);
+    elP.className = "val mono " + pnlClass(tp);
+
+    const n = m.trades_count_today, w = Math.round((m.win_rate || 0) * n);
+    $("mWin").textContent = (m.win_rate * 100).toFixed(1) + "%";
+    $("mWinSub").textContent = w + " / " + n + " trades";
+
+    const pf = m.profit_factor;
+    const pfEl = $("mPF");
+    pfEl.textContent = pf >= 999 ? "∞" : fmtNum(pf, 2);
+    pfEl.className = "val mono " + (pf >= 1.5 ? "profit" : pf >= 1.0 ? "warn" : "loss");
+
+    $("mDD").textContent = fmtNum(m.max_drawdown_today, 4);
+    $("mAvgWin").textContent = fmtNum(m.avg_win, 4);
+    $("mAvgLoss").textContent = fmtNum(m.avg_loss, 4);
+    $("mBestTrade").textContent = fmtNum(m.largest_win, 4);
+    $("mWorstTrade").textContent = fmtNum(m.largest_loss, 4);
+
+    const used = m.daily_trade_actions, max = m.max_trades_per_day;
+    $("mTradeUsed").textContent = used + " / " + max;
+    $("mTradeRemSub").textContent = m.trades_remaining + " remaining · avg dur " + fmtDur(m.avg_trade_duration_s);
+    const pct = max > 0 ? Math.min(100, used / max * 100) : 0;
+    const bar = $("tradeProgressBar");
+    bar.style.width = pct + "%";
+    bar.className = "progress-bar-fill" + (pct >= 100 ? " full" : pct >= 75 ? " warn" : "");
+
+    renderPills($("entryPills"), m.entry_reason_counts || {}, "entry");
+    renderPills($("exitPills"), m.exit_reason_counts || {}, "exit");
+  }
+
+  function renderPills(container, counts, type) {
+    const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    if (!entries.length) { container.innerHTML = "<span style='color:var(--muted)'>none</span>"; return; }
+    container.innerHTML = entries.map(([k, v]) => {
+      let cls = type === "entry" ? "pill entry" :
+        k === "SL" ? "pill exit-sl" :
+        k === "TRAIL" ? "pill exit-trail" : "pill exit-other";
+      return `<span class="${cls}">${k}: ${v}</span>`;
+    }).join("");
+  }
+
+  function applyPositions(positions) {
+    const tbody = $("posBody");
+    tbody.innerHTML = "";
+    if (!positions.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">No open positions</td></tr>';
+      return;
+    }
+    positions.forEach(p => {
+      const tr = document.createElement("tr");
+      tr.className = p.direction === "LONG" ? "row-long" : "row-short";
+      const up = p.unrealized_pnl_usdt || 0;
+      const upPct = p.pnl_pct;
+      const entryReason = p.entry_reason || "—";
+      tr.innerHTML =
+        "<td>" + p.direction + "</td>" +
+        "<td>" + entryReason + "</td>" +
+        "<td class='mono'>" + fmtNum(p.entry_price, 2) + "</td>" +
+        "<td class='mono'>" + fmtNum(p.current_price, 2) + "</td>" +
+        "<td class='mono " + pnlClass(up) + "'>" + fmtNum(up, 4) + "</td>" +
+        "<td class='mono " + pnlClass(upPct) + "'>" + (upPct != null ? fmtNum(upPct, 3) + "%" : "—") + "</td>" +
+        "<td class='mono'>" + fmtNum(p.stop_loss_price, 2) + "</td>";
+      tbody.appendChild(tr);
+    });
+  }
+
+  function applyLivePayload(data) {
+    try {
+      DEBUG.log("[LIVE] Applying live payload", {symbol: data.symbol, mode: data.mode, positions: (data.positions || []).length});
+      
+      if (data.symbol) $("hdrSymbol").textContent = data.symbol;
+      if (data.mode) setModeBadge(data.mode);
+      if (data.metrics) {
+        applyMetrics(data.metrics);
+        DEBUG.log("[LIVE] Metrics applied", {pnl: data.metrics.total_pnl_today});
+      }
+
+      const price = data.price || data.last_price;
+      $("livePrice").textContent = price != null ? fmtNum(price, 2) : "—";
+      $("liveRsi").textContent   = data.rsi  != null ? fmtNum(data.rsi, 2)   : (data.engine_running ? "warming..." : "—");
+      $("liveTrix").textContent  = data.trix != null ? fmtNum(data.trix, 5)  : (data.engine_running ? "warming..." : "—");
+      DEBUG.log("[LIVE] Indicators updated", {price: price, rsi: data.rsi, trix: data.trix});
+
+      const u = data.unrealized_pnl_total, ue = $("liveUnreal");
+      ue.textContent = u != null ? fmtNum(u, 4) : "—";
+      ue.className = "val mono " + pnlClass(u);
+      DEBUG.log("[LIVE] Unrealized PnL updated", {total: u});
+
+      const health = $("healthLine");
+      health.textContent =
+        "Engine: " + (data.engine_running ? "running" : "stopped") +
+        " · Feed: " + (data.feed_healthy ? "OK" : (data.engine_running ? "stale / down" : "n/a")) +
+        " · Session: " + (data.session_active ? "active" : "ended (UTC)");
+      health.className = "health " + (data.engine_running && data.feed_healthy ? "ok" : data.engine_running ? "bad" : "");
+      DEBUG.log("[LIVE] Health updated", {engine: data.engine_running, feed: data.feed_healthy});
+
+      applyPositions(data.positions || []);
+      DEBUG.log("[LIVE] Positions updated", {count: (data.positions || []).length});
+
+      if (data.micro) {
+        DEBUG.log("[LIVE] Microstructure", data.micro);
+      }
+    } catch (e) {
+      DEBUG.error("[LIVE] applyLivePayload failed", e);
+    }
+  }
+
+  function renderSignals(signals) {
+    const sb = $("sigBody");
+    sb.innerHTML = "";
+    try {
+      (signals || []).forEach(s => {
+        if (!s || !s.time || !s.direction) {
+          DEBUG.warn("[UI] Invalid signal structure", s);
+          return;
+        }
+        const tr = document.createElement("tr");
+        if (s.status === "blocked") tr.className = "signal-blocked";
+        const st = s.status === "executed" ? "✓ filled" : ("✗ " + (s.detail || "blocked"));
+        tr.innerHTML =
+          "<td class='mono'>" + s.time.replace("T", " ").slice(0, 19) + "</td>" +
+          "<td>" + s.direction + "</td>" +
+          "<td>" + (s.reason || "—") + "</td>" +
+          "<td class='mono'>" + fmtNum(s.price, 2) + "</td>" +
+          "<td class='mono'>" + (s.rsi  != null ? fmtNum(s.rsi, 2)  : "—") + "</td>" +
+          "<td class='mono'>" + (s.trix != null ? fmtNum(s.trix, 5) : "—") + "</td>" +
+          "<td>" + st + "</td>";
+        sb.appendChild(tr);
+      });
+    } catch (e) {
+      DEBUG.error("[UI] renderSignals failed", e);
+    }
+  }
+
+  function renderTrades(trades) {
+    const tb = $("tradesBody");
+    tb.innerHTML = "";
+    try {
+      (trades || []).forEach(t => {
+        if (!t || !t.direction) {
+          DEBUG.warn("[UI] Invalid trade structure", t);
+          return;
+        }
+        const tr = document.createElement("tr");
+        tr.className = t.direction === "LONG" ? "row-long" : "row-short";
+        const pnl = t.pnl_usdt, pct = t.pnl_pct;
+        tr.innerHTML =
+          "<td class='mono'>" + fmtNum(t.entry_price, 2) + " → " + fmtNum(t.exit_price, 2) + "</td>" +
+          "<td>" + t.direction + "</td>" +
+          "<td class='mono'>" + fmtNum(t.qty, 4) + "</td>" +
+          "<td class='mono " + pnlClass(pnl) + "'>" + fmtNum(pnl, 4) + "</td>" +
+          "<td class='mono " + pnlClass(pct) + "'>" + (pct != null ? fmtNum(pct, 3) + "%" : "—") + "</td>" +
+          "<td>" + fmtDur(t.duration_seconds) + "</td>" +
+          "<td>" + (t.entry_reason || "—") + "</td>" +
+          "<td>" + (t.exit_reason  || "—") + "</td>";
+        tb.appendChild(tr);
+      });
+    } catch (e) {
+      DEBUG.error("[UI] renderTrades failed", e);
+    }
+  }
+
+  function renderBarChart(trades) {
+    try {
+      const canvasEl = $("pnlBarChart");
+      if (!canvasEl) {
+        DEBUG.warn("[UI] pnlBarChart canvas not found");
+        return;
+      }
+      const labels = (trades || []).map((t, i) => "#" + (i + 1) + " " + (t.exit_reason || ""));
+      const vals   = (trades || []).map(t => t.pnl_usdt);
+      const colors = vals.map(v => v >= 0 ? "rgba(63,185,80,0.75)" : "rgba(248,81,73,0.75)");
+      if (barChart) {
+        barChart.data.labels = labels;
+        barChart.data.datasets[0].data = vals;
+        barChart.data.datasets[0].backgroundColor = colors;
+        barChart.update("none");
+      } else {
+        const ctx = canvasEl.getContext("2d");
+        barChart = new Chart(ctx, {
+          type: "bar",
+          data: {
+            labels,
+            datasets: [{ label: "Trade PnL (USDT)", data: vals, backgroundColor: colors }],
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+              x: { ticks: { color: "#8b9cb3" } },
+              y: { ticks: { color: "#8b9cb3" }, grid: { color: "#30363d" } },
+            },
+            plugins: { legend: { labels: { color: "#e7ecf3" } } },
+          },
+        });
+      }
+    } catch (e) {
+      DEBUG.error("[UI] renderBarChart failed", e);
+    }
+  }
+
+  function renderEquityChart(pts) {
+    try {
+      const canvasEl = $("eqChart");
+      if (!canvasEl) {
+        DEBUG.warn("[UI] eqChart canvas not found");
+        return;
+      }
+      if (!pts || pts.length === 0) {
+        DEBUG.log("[UI] No equity points to render");
+        return;
+      }
+      const labels = pts.map(p => p.t ? p.t.slice(5, 16).replace("T", " ") : "—");
+      const vals   = pts.map(p => p.cumulative_pnl);
+      if (eqChart) {
+        eqChart.data.labels = labels;
+        eqChart.data.datasets[0].data = vals;
+        eqChart.update("none");
+      } else {
+        const ctx = canvasEl.getContext("2d");
+        eqChart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels,
+            datasets: [{
+              label: "Cumulative PnL (USDT)", data: vals,
+              borderColor: "#58a6ff", backgroundColor: "rgba(88,166,255,0.1)",
+              fill: true, tension: 0.2,
+            }],
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+              x: { ticks: { color: "#8b9cb3", maxRotation: 45 } },
+              y: { ticks: { color: "#8b9cb3" }, grid: { color: "#30363d" } },
+            },
+            plugins: { legend: { labels: { color: "#e7ecf3" } } },
+          },
+        });
+      }
+    } catch (e) {
+      DEBUG.error("[UI] renderEquityChart failed", e);
+    }
+  }
+
+  async function fetchJson(url) {
+    const start = performance.now();
+    DEBUG.log(`[API] Fetching ${url}`);
+    try {
+      const r = await fetch(url);
+      const elapsed = (performance.now() - start).toFixed(0);
+      if (!r.ok) {
+        DEBUG.error(`[API] ${url} failed`, {status: r.status, elapsed: elapsed + "ms"});
+        throw new Error(url + " " + r.status);
+      }
+      const data = await r.json();
+      DEBUG.log(`[API] ${url} OK`, {elapsed: elapsed + "ms", keys: Object.keys(data).join(",")});
+      return data;
+    } catch (err) {
+      DEBUG.error(`[API] ${url} exception`, err);
+      throw err;
+    }
+  }
+
+  async function refreshRest() {
+    DEBUG.log("[REFRESH] Starting REST refresh cycle");
+    try {
+      const [status, metrics, ind, signals, trades, equity, posSnap] = await Promise.all([
+        fetchJson("/api/status"),
+        fetchJson("/api/metrics"),
+        fetchJson("/api/indicators/latest"),
+        fetchJson("/api/signals/recent"),
+        fetchJson("/api/trades/today"),
+        fetchJson("/api/equity"),
+        fetchJson("/api/positions"),
+      ]);
+
+      DEBUG.log("[REFRESH] All REST calls completed", {
+        mode: status.mode,
+        engine_running: status.engine_running,
+        positions: (posSnap.positions || []).length,
+        signals: (signals.signals || []).length,
+        trades: (trades.trades || []).length,
+      });
+
+      setModeBadge(status.mode);
+      $("hdrSymbol").textContent = status.symbol;
+
+      applyMetrics(metrics);
+      DEBUG.log("[UI] Metrics applied", {pnl: metrics.total_pnl_today, trades: metrics.trades_count_today});
+
+      $("livePrice").textContent = ind.last_price != null ? fmtNum(ind.last_price, 2) : "—";
+      $("liveRsi").textContent   = ind.rsi  != null ? fmtNum(ind.rsi, 2)  : (status.engine_running ? "warming..." : "—");
+      $("liveTrix").textContent  = ind.trix != null ? fmtNum(ind.trix, 5) : (status.engine_running ? "warming..." : "—");
+      DEBUG.log("[UI] Indicators updated", {price: ind.last_price, rsi: ind.rsi, trix: ind.trix});
+
+      const unreal = (posSnap.positions || []).reduce((s, p) => s + (p.unrealized_pnl_usdt || 0), 0);
+      const uel = $("liveUnreal");
+      uel.textContent = fmtNum(unreal, 4);
+      uel.className = "val mono " + pnlClass(unreal);
+      DEBUG.log("[UI] Unrealized PnL updated", {total: unreal});
+
+      const health = $("healthLine");
+      health.textContent =
+        "Engine: " + (status.engine_running ? "running" : "stopped") +
+        " · Feed: " + (status.feed_healthy ? "OK" : (status.engine_running ? "stale / down" : "n/a")) +
+        " · Session: " + (status.session_active ? "active" : "ended (UTC)");
+      health.className = "health " + (status.engine_running && status.feed_healthy ? "ok" : status.engine_running ? "bad" : "");
+      DEBUG.log("[UI] Health status updated", {engine: status.engine_running, feed: status.feed_healthy});
+
+      applyPositions(posSnap.positions || []);
+      DEBUG.log("[UI] Positions rendered", {count: (posSnap.positions || []).length});
+      
+      renderSignals(signals.signals);
+      DEBUG.log("[UI] Signals rendered", {count: (signals.signals || []).length});
+      
+      renderTrades(trades.trades);
+      renderBarChart(trades.trades);
+      DEBUG.log("[UI] Trades and charts rendered", {count: (trades.trades || []).length});
+      
+      renderEquityChart(equity.points || []);
+      DEBUG.log("[UI] Equity chart rendered", {points: (equity.points || []).length});
+      
+      DEBUG.log("[REFRESH] REST refresh cycle complete");
+    } catch (e) {
+      DEBUG.error("[REFRESH] REST refresh failed", e);
+      $("healthLine").textContent = "REST refresh failed: " + e;
+      $("healthLine").className = "health bad";
+    }
+  }
+
+  function connectWs() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = proto + "//" + location.host + "/ws/live";
+    DEBUG.log("[WS] Connecting to", wsUrl);
+    ws = new WebSocket(wsUrl);
+
+    ws.onopen = () => {
+      DEBUG.log("[WS] Connected");
+      $("wsNote").textContent = "WebSocket: connected";
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; DEBUG.log("[WS] Polling timer cleared"); }
+    };
+    ws.onmessage = ev => {
+      try {
+        const payload = JSON.parse(ev.data);
+        DEBUG.log("[WS] Message received", {keys: Object.keys(payload).join(","), size: ev.data.length});
+        applyLivePayload(payload);
+      } catch (e) {
+        DEBUG.error("[WS] Message parse/apply error", e);
+      }
+    };
+    ws.onclose = () => {
+      DEBUG.warn("[WS] Disconnected");
+      $("wsNote").textContent = "WebSocket: disconnected — polling every 3s";
+      if (!pollTimer) {
+        DEBUG.log("[WS] Starting polling fallback every 3s");
+        pollTimer = setInterval(refreshRest, 3000);
+      }
+      setTimeout(() => { DEBUG.log("[WS] Reconnecting..."); connectWs(); }, 2000);
+    };
+    ws.onerror = (err) => {
+      DEBUG.error("[WS] Error", err);
+      $("wsNote").textContent = "WebSocket: error — polling every 3s";
+      if (!pollTimer) {
+        DEBUG.log("[WS] Starting polling fallback every 3s");
+        pollTimer = setInterval(refreshRest, 3000);
+      }
+    };
+  }
+
+  // Full REST refresh every 5s even when WS is live (signals + trades don't come via WS)
+  DEBUG.log("[INIT] Dashboard initializing");
+  refreshRest();
+  connectWs();
+  const refreshInterval = setInterval(refreshRest, 5000);
+  DEBUG.log("[INIT] Dashboard ready - REST refresh every 5s, WS live feed active");
+})();
+  </script>
+</body>
+</html>
