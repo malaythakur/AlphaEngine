@@ -1,0 +1,12 @@
+python-binance
+pandas
+numpy
+python-dotenv
+sqlalchemy
+fastapi
+uvicorn
+websockets==13.1
+loguru
+pydantic
+pydantic-settings
+pytest
